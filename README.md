@@ -25,7 +25,7 @@ Apple Silicon (Mシリーズ) Mac 向けの初期セットアップキットで�
 - `scripts/install-zshrc.sh`: 管理対象の `~/.zshrc` を適用
 - `scripts/verify.sh`: セットアップ後の状態を検証
 - `Brewfile`: パッケージ/アプリの宣言的リスト
-- `dotfiles/.zshrc`: 管理対象の zsh 設定ファイル
+- `dotfiles/.zshrc`: 管理対象の zsh 設定ファイル。パスは `$HOME` 基準で、未導入のツールは読み飛ばす
 - `manual-checklist.md`: 手動で実施する項目
 
 ## 使い方
