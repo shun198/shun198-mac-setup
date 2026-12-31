@@ -90,8 +90,7 @@ printf 'LOADED_P10K=1\n' > "$PRESENT_HOME/.p10k.zsh"
 printf 'LOADED_LOCAL_ENV=1\n' > "$PRESENT_HOME/.local/bin/env"
 printf 'LOADED_BUN_COMPLETIONS=1\n' > "$PRESENT_HOME/.bun/_bun"
 cp "$ZSHRC" "$PRESENT_HOME/.zshrc"
-run_zsh "$PRESENT_HOME" "$TEST_DIR/present-tools.log" \
-  "$PRESENT_HOME/.bun/bin:$PRESENT_HOME/.local/bin:$PRESENT_HOME/Library/Android/sdk/platform-tools:/usr/bin:/bin:/usr/sbin:/sbin" \
+run_zsh "$PRESENT_HOME" "$TEST_DIR/present-tools.log" "/usr/bin:/bin:/usr/sbin:/sbin" \
   'print -r -- "ANDROID_HOME=$ANDROID_HOME"; print -r -- "BUN_INSTALL=$BUN_INSTALL"; print -r -- "LOADED_P10K=${LOADED_P10K-0}"; print -r -- "LOADED_LOCAL_ENV=${LOADED_LOCAL_ENV-0}"; print -r -- "LOADED_BUN_COMPLETIONS=${LOADED_BUN_COMPLETIONS-0}"; print -r -- "$PATH"' \
   || fail "managed zshrc should start when optional tools are present"
 assert_clean_stderr "$TEST_DIR/present-tools.log" \
@@ -115,7 +114,13 @@ present_path="$(tail -n 1 "$TEST_DIR/present-tools.log")"
 if [[ -x /opt/homebrew/bin/brew ]]; then
   [[ "$present_path" == *"/opt/homebrew/bin"* ]] || fail "Homebrew bin was not added to PATH"
 fi
-printf '%s\n' "$present_path" | tr ':' '\n' | awk 'NF{c[$0]++} END{for (p in c) if (c[p]>1) exit 1}' \
+run_zsh "$PRESENT_HOME" "$TEST_DIR/present-tools-dup.log" \
+  "$PRESENT_HOME/.bun/bin:$PRESENT_HOME/.local/bin:$PRESENT_HOME/Library/Android/sdk/platform-tools:/usr/bin:/bin:/usr/sbin:/sbin" \
+  'print -r -- "$PATH"' \
+  || fail "managed zshrc should start when PATH already contains tool directories"
+assert_clean_stderr "$TEST_DIR/present-tools-dup.log" \
+  "managed zshrc printed errors when PATH already contained tool directories"
+printf '%s\n' "$(tail -n 1 "$TEST_DIR/present-tools-dup.log")" | tr ':' '\n' | awk 'NF{c[$0]++} END{for (p in c) if (c[p]>1) exit 1}' \
   || fail "PATH contains duplicate entries"
 
 INSTALL_HOME="$TEST_DIR/home-install"
