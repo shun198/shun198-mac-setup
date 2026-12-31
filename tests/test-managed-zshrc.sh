@@ -14,10 +14,20 @@ fail() {
 run_zsh() {
   local home="$1"
   local output="$2"
-  shift 2
+  local path_value="${3:-/usr/bin:/bin:/usr/sbin:/sbin}"
+  shift 3
   env -i HOME="$home" USER="tester" LOGNAME="tester" SHELL=/bin/zsh TERM=xterm \
-    PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
-    /bin/zsh -ic "$@" >"$output" 2>&1
+    PATH="$path_value" \
+    /bin/zsh -ic "$@" >"$output" 2>"$output.err"
+}
+
+assert_clean_stderr() {
+  local output="$1"
+  local message="$2"
+  if [[ -s "$output.err" ]]; then
+    cat "$output.err" >&2
+    fail "$message"
+  fi
 }
 
 [[ -f "$ZSHRC" ]] || fail "managed zshrc is missing"
@@ -34,13 +44,11 @@ fi
 MISSING_HOME="$TEST_DIR/home-missing-tools"
 mkdir -p "$MISSING_HOME"
 cp "$ZSHRC" "$MISSING_HOME/.zshrc"
-run_zsh "$MISSING_HOME" "$TEST_DIR/missing-tools.log" \
+run_zsh "$MISSING_HOME" "$TEST_DIR/missing-tools.log" "/usr/bin:/bin:/usr/sbin:/sbin" \
   'print -r -- "ANDROID_HOME=${ANDROID_HOME-unset}"; print -r -- "BUN_INSTALL=${BUN_INSTALL-unset}"; print -r -- "$PATH"' \
   || fail "managed zshrc should start when optional tools are absent"
-if [[ -s "$TEST_DIR/missing-tools.log" ]] && grep -Ev '^(ANDROID_HOME=unset|BUN_INSTALL=unset|/)' "$TEST_DIR/missing-tools.log" >/dev/null; then
-  cat "$TEST_DIR/missing-tools.log" >&2
-  fail "managed zshrc printed unexpected output when optional tools are absent"
-fi
+assert_clean_stderr "$TEST_DIR/missing-tools.log" \
+  "managed zshrc printed errors when optional tools are absent"
 grep -Fxq 'ANDROID_HOME=unset' "$TEST_DIR/missing-tools.log" \
   || fail "ANDROID_HOME should stay unset when the Android SDK is absent"
 grep -Fxq 'BUN_INSTALL=unset' "$TEST_DIR/missing-tools.log" \
@@ -56,16 +64,14 @@ print -r -- "theme-missing:${ZSH_THEME-}"
 print -r -- "plugins:${plugins[*]}"
 EOF
 cp "$ZSHRC" "$OMZ_HOME/.zshrc"
-run_zsh "$OMZ_HOME" "$TEST_DIR/omz-only.log" 'exit' \
+run_zsh "$OMZ_HOME" "$TEST_DIR/omz-only.log" "/usr/bin:/bin:/usr/sbin:/sbin" 'exit' \
   || fail "managed zshrc should start when only Oh My Zsh is present"
+assert_clean_stderr "$TEST_DIR/omz-only.log" \
+  "Oh My Zsh-only startup printed errors"
 grep -Fxq 'theme-missing:' "$TEST_DIR/omz-only.log" \
   || fail "Powerlevel10k should stay unset when the theme is absent"
 grep -Fxq 'plugins:git' "$TEST_DIR/omz-only.log" \
   || fail "optional Oh My Zsh plugins should stay unloaded when absent"
-if grep -Eq 'not found|no such file' "$TEST_DIR/omz-only.log"; then
-  cat "$TEST_DIR/omz-only.log" >&2
-  fail "Oh My Zsh-only startup printed missing theme or plugin warnings"
-fi
 
 PRESENT_HOME="$TEST_DIR/home-present-tools"
 mkdir -p \
@@ -85,8 +91,11 @@ printf 'LOADED_LOCAL_ENV=1\n' > "$PRESENT_HOME/.local/bin/env"
 printf 'LOADED_BUN_COMPLETIONS=1\n' > "$PRESENT_HOME/.bun/_bun"
 cp "$ZSHRC" "$PRESENT_HOME/.zshrc"
 run_zsh "$PRESENT_HOME" "$TEST_DIR/present-tools.log" \
+  "$PRESENT_HOME/.bun/bin:$PRESENT_HOME/.local/bin:$PRESENT_HOME/Library/Android/sdk/platform-tools:/usr/bin:/bin:/usr/sbin:/sbin" \
   'print -r -- "ANDROID_HOME=$ANDROID_HOME"; print -r -- "BUN_INSTALL=$BUN_INSTALL"; print -r -- "LOADED_P10K=${LOADED_P10K-0}"; print -r -- "LOADED_LOCAL_ENV=${LOADED_LOCAL_ENV-0}"; print -r -- "LOADED_BUN_COMPLETIONS=${LOADED_BUN_COMPLETIONS-0}"; print -r -- "$PATH"' \
   || fail "managed zshrc should start when optional tools are present"
+assert_clean_stderr "$TEST_DIR/present-tools.log" \
+  "managed zshrc printed errors when optional tools are present"
 grep -Fxq "theme:powerlevel10k/powerlevel10k" "$TEST_DIR/present-tools.log" \
   || fail "Powerlevel10k should load when the theme is present"
 grep -Fxq "plugins:git zsh-autosuggestions zsh-syntax-highlighting" "$TEST_DIR/present-tools.log" \
@@ -103,6 +112,9 @@ present_path="$(tail -n 1 "$TEST_DIR/present-tools.log")"
 [[ "$present_path" == *"$PRESENT_HOME/Library/Android/sdk/platform-tools"* ]] || fail "Android platform-tools was not added to PATH"
 [[ "$present_path" == *"$PRESENT_HOME/Library/Android/sdk/emulator"* ]] || fail "Android emulator was not added to PATH"
 [[ "$present_path" == *"$PRESENT_HOME/.local/bin"* ]] || fail ".local/bin was not added to PATH"
+if [[ -x /opt/homebrew/bin/brew ]]; then
+  [[ "$present_path" == *"/opt/homebrew/bin"* ]] || fail "Homebrew bin was not added to PATH"
+fi
 printf '%s\n' "$present_path" | tr ':' '\n' | awk 'NF{c[$0]++} END{for (p in c) if (c[p]>1) exit 1}' \
   || fail "PATH contains duplicate entries"
 
@@ -115,6 +127,9 @@ backup_file="$(printf '%s\n' "$INSTALL_HOME"/.zshrc.backup.*)"
 [[ -f "$backup_file" ]] || fail "install-zshrc.sh did not back up the previous zshrc"
 grep -Fxq 'old zshrc' "$backup_file" || fail "backup content did not match the previous zshrc"
 HOME="$INSTALL_HOME" bash "$ROOT_DIR/scripts/install-zshrc.sh" >"$TEST_DIR/install-again.log"
+grep -Fxq '~/.zshrc is already up-to-date.' "$TEST_DIR/install-again.log" \
+  || fail "reinstall did not stop because the managed zshrc was already installed"
+grep -Fxq 'old zshrc' "$backup_file" || fail "reinstall overwrote the original backup"
 backup_count="$(printf '%s\n' "$INSTALL_HOME"/.zshrc.backup.* | wc -l | tr -d ' ')"
 [[ "$backup_count" == "1" ]] || fail "reinstall created an extra backup"
 
