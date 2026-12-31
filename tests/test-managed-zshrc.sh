@@ -57,6 +57,14 @@ if grep -Eq 'Library/Android/sdk|\.bun/bin|\.local/bin' "$TEST_DIR/missing-tools
   fail "PATH should not include absent optional tool directories"
 fi
 
+PARTIAL_OMZ_HOME="$TEST_DIR/home-partial-omz"
+mkdir -p "$PARTIAL_OMZ_HOME/.oh-my-zsh/custom/themes/powerlevel10k"
+cp "$ZSHRC" "$PARTIAL_OMZ_HOME/.zshrc"
+run_zsh "$PARTIAL_OMZ_HOME" "$TEST_DIR/partial-omz.log" "/usr/bin:/bin:/usr/sbin:/sbin" 'exit' \
+  || fail "managed zshrc should start when the Oh My Zsh directory exists without oh-my-zsh.sh"
+assert_clean_stderr "$TEST_DIR/partial-omz.log" \
+  "partial Oh My Zsh startup printed errors"
+
 OMZ_HOME="$TEST_DIR/home-omz-only"
 mkdir -p "$OMZ_HOME/.oh-my-zsh"
 cat > "$OMZ_HOME/.oh-my-zsh/oh-my-zsh.sh" <<'EOF'
